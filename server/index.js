@@ -122,22 +122,23 @@ app.get('/api/demo-accounts', (_req, res) => {
 });
 
 async function issueAndSendOtp(user) {
+  const cleanEmail = String(user.email || '').trim().toLowerCase();
   const otp = String(Math.floor(100000 + Math.random() * 900000));
-  const otpHash = sha256Text(`${user.email.toLowerCase()}:${otp}`);
+  const otpHash = sha256Text(`${cleanEmail}:${otp}`);
   const expiresAt = new Date(Date.now() + 15 * 60 * 1000).toISOString();
 
   db.prepare('INSERT INTO email_otps (email, otp_hash, expires_at) VALUES (?, ?, ?)').run(
-    user.email.toLowerCase(),
+    cleanEmail,
     otpHash,
     expiresAt
   );
 
   if (getMongoStatus().connected) {
-    MongoEmailOtp.create({ email: user.email.toLowerCase(), otp_hash: otpHash, expires_at: new Date(expiresAt) }).catch(() => {});
+    MongoEmailOtp.create({ email: cleanEmail, otp_hash: otpHash, expires_at: new Date(expiresAt) }).catch(() => {});
   }
 
   const mailResult = await sendVerificationOtpEmail({
-    to: user.email,
+    to: cleanEmail,
     fullName: user.full_name,
     otp,
     role: user.role,
@@ -157,9 +158,24 @@ app.post('/api/auth/send-gmail-otp', async (req, res) => {
   if (!cleanEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
     return res.status(400).json({ error: 'Please enter a valid Gmail address.' });
   }
-  const existing = db.prepare('SELECT id FROM users WHERE lower(email) = ?').get(cleanEmail);
+  const existing = db.prepare('SELECT id, email, email_verified FROM users WHERE lower(email) = ?').get(cleanEmail);
   if (existing) {
-    return res.status(409).json({ error: 'An account with this Gmail already exists. Please Sign In instead.' });
+    if (!existing.email_verified) {
+      const mailResult = await issueAndSendOtp({
+        email: cleanEmail,
+        full_name: fullName || 'Applicant',
+        role: role || 'candidate',
+      });
+      return res.status(409).json({
+        error: mailResult.sent
+          ? `Account ${cleanEmail} is already registered and awaiting Gmail OTP verification.`
+          : mailResult.error,
+        requiresVerification: mailResult.sent,
+        email: cleanEmail,
+        emailSent: mailResult.sent,
+      });
+    }
+    return res.status(409).json({ error: `An account with ${cleanEmail} already exists. Please Sign In instead.` });
   }
 
   const mailResult = await issueAndSendOtp({
@@ -168,22 +184,27 @@ app.post('/api/auth/send-gmail-otp', async (req, res) => {
     role: role || 'candidate',
   });
 
+  if (!mailResult.sent) {
+    return res.status(502).json({
+      error: mailResult.error || 'Failed to send verification OTP via Gmail SMTP.',
+    });
+  }
+
   res.json({
     email: cleanEmail,
-    emailSent: mailResult.sent,
-    emailError: mailResult.sent ? null : mailResult.error,
-    sandboxOtp: mailResult.sent ? undefined : mailResult.otp,
+    emailSent: true,
   });
 });
 
 app.post('/api/auth/check-gmail-otp', (req, res) => {
   const { email, otp } = req.body || {};
   const cleanEmail = String(email || '').trim().toLowerCase();
-  if (!cleanEmail || !otp) {
+  const cleanOtp = String(otp || '').replace(/\s+/g, '');
+  if (!cleanEmail || !cleanOtp) {
     return res.status(400).json({ error: 'Gmail address and 6-digit OTP are required.' });
   }
 
-  const expectedHash = sha256Text(`${cleanEmail}:${String(otp).trim()}`);
+  const expectedHash = sha256Text(`${cleanEmail}:${cleanOtp}`);
   const row = db.prepare(`
     SELECT * FROM email_otps
     WHERE lower(email) = ? AND otp_hash = ? AND verified = 0
@@ -337,7 +358,6 @@ app.post('/api/auth/register', upload.single('credentialDoc'), async (req, res) 
       email: user.email,
       emailSent: mailResult.sent,
       emailError: mailResult.sent ? null : mailResult.error,
-      sandboxOtp: mailResult.sent ? undefined : mailResult.otp,
     });
   } catch (err) {
     res.status(500).json({ error: err.message || 'Registration failed.' });
@@ -346,14 +366,15 @@ app.post('/api/auth/register', upload.single('credentialDoc'), async (req, res) 
 
 app.post('/api/auth/verify-email', (req, res) => {
   const { email, otp } = req.body || {};
-  if (!email || !otp) {
+  const cleanOtp = String(otp || '').replace(/\s+/g, '');
+  if (!email || !cleanOtp) {
     return res.status(400).json({ error: 'Email and 6-digit verification code are required.' });
   }
   const cleanEmail = String(email).trim().toLowerCase();
   const user = db.prepare('SELECT * FROM users WHERE lower(email) = ?').get(cleanEmail);
   if (!user) return res.status(404).json({ error: 'Account not found.' });
 
-  const expectedHash = sha256Text(`${cleanEmail}:${String(otp).trim()}`);
+  const expectedHash = sha256Text(`${cleanEmail}:${cleanOtp}`);
   const row = db.prepare(`
     SELECT * FROM email_otps
     WHERE lower(email) = ? AND otp_hash = ? AND verified = 0
@@ -392,10 +413,13 @@ app.post('/api/auth/resend-otp', async (req, res) => {
   if (user.email_verified) return res.status(400).json({ error: 'Email is already verified. You can sign in.' });
 
   const mailResult = await issueAndSendOtp(user);
+  if (!mailResult.sent) {
+    return res.status(502).json({
+      error: mailResult.error || 'Failed to resend verification OTP via Gmail SMTP.',
+    });
+  }
   res.json({
-    emailSent: mailResult.sent,
-    emailError: mailResult.sent ? null : mailResult.error,
-    sandboxOtp: mailResult.sent ? undefined : mailResult.otp,
+    emailSent: true,
   });
 });
 
@@ -1775,6 +1799,12 @@ if (fs.existsSync(distPath)) {
 
 app.listen(PORT, async () => {
   console.log(`VeriOffer API running on http://localhost:${PORT}`);
+  const smtp = await verifySmtpConnection();
+  if (smtp.ok) {
+    console.log(`Gmail SMTP ready (${smtp.sender}).`);
+  } else {
+    console.warn(`Gmail SMTP unavailable: ${smtp.reason}`);
+  }
   const connected = await connectMongo();
   if (connected) {
     await syncAllToMongo(db);

@@ -43,7 +43,6 @@ export default function AuthScreen({ onAuthenticated, onOpenVerifier }) {
   const [inlineOtpCode, setInlineOtpCode] = useState('');
   const [gmailVerificationToken, setGmailVerificationToken] = useState('');
   const [inlineOtpNotice, setInlineOtpNotice] = useState('');
-  const [inlineSandboxOtp, setInlineSandboxOtp] = useState('');
   const [sendingInlineOtp, setSendingInlineOtp] = useState(false);
   const [verifyingInlineOtp, setVerifyingInlineOtp] = useState(false);
 
@@ -51,7 +50,6 @@ export default function AuthScreen({ onAuthenticated, onOpenVerifier }) {
   const [verifyEmail, setVerifyEmail] = useState('');
   const [otp, setOtp] = useState('');
   const [verifyNotice, setVerifyNotice] = useState('');
-  const [sandboxOtp, setSandboxOtp] = useState('');
 
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
@@ -71,14 +69,15 @@ export default function AuthScreen({ onAuthenticated, onOpenVerifier }) {
       });
       setInlineOtpSent(true);
       setGmailVerificationToken('');
-      setInlineSandboxOtp(res.sandboxOtp || '');
-      setInlineOtpNotice(
-        res.emailSent
-          ? `6-digit security OTP sent to ${res.email}. Check your Gmail inbox.`
-          : `Gmail SMTP could not deliver (${res.emailError || 'check App Password in .env'}). Sandbox OTP provided below for testing.`
-      );
+      setInlineOtpNotice(`6-digit security OTP sent to ${res.email}. Check your Gmail inbox.`);
     } catch (err) {
-      setError(err.message);
+      if (err.data?.requiresVerification) {
+        setVerifyEmail(err.data.email || regEmail.trim());
+        setMode('verify');
+        setVerifyNotice(`Account already exists and awaits verification. A fresh 6-digit OTP was sent to ${err.data.email}.`);
+      } else {
+        setError(err.message);
+      }
     } finally {
       setSendingInlineOtp(false);
     }
@@ -98,7 +97,6 @@ export default function AuthScreen({ onAuthenticated, onOpenVerifier }) {
       });
       setGmailVerificationToken(res.gmailVerificationToken);
       setInlineOtpNotice('Gmail verified via OTP! Complete the remaining fields and set your password.');
-      setInlineSandboxOtp('');
     } catch (err) {
       setError(err.message);
     } finally {
@@ -180,7 +178,7 @@ export default function AuthScreen({ onAuthenticated, onOpenVerifier }) {
       fd.append('role', role);
       fd.append('fullName', fullName);
       fd.append('gender', gender);
-      fd.append('email', regEmail);
+      fd.append('email', regEmail.trim());
       fd.append('password', regPassword);
       fd.append('phone', phone);
       fd.append('gmailVerificationToken', gmailVerificationToken);
@@ -203,19 +201,19 @@ export default function AuthScreen({ onAuthenticated, onOpenVerifier }) {
       }
       if (data.requiresVerification) {
         setVerifyEmail(data.email || regEmail);
-        setSandboxOtp(data.sandboxOtp || '');
         setMode('verify');
         setVerifyNotice(
           data.emailSent
             ? `A 6-digit Gmail OTP was sent to ${data.email}. Enter it below to activate your account.`
-            : `Account created! Gmail SMTP could not deliver (${data.emailError || 'check App Password in .env'}). Use the sandbox OTP below to complete testing.`
+            : `Account created, but Gmail SMTP could not deliver (${data.emailError || 'check App Password in .env'}).`
         );
       }
     } catch (err) {
       if (err.message.toLowerCase().includes('email verification required')) {
-        setVerifyEmail(identifier);
+        const resolvedEmail = err.data?.email || identifier;
+        setVerifyEmail(resolvedEmail);
         setMode('verify');
-        setVerifyNotice(`Please verify ${identifier} with your 6-digit email OTP (or click Resend OTP).`);
+        setVerifyNotice(`Please verify ${resolvedEmail} with your 6-digit email OTP (or click Resend OTP).`);
       } else {
         setError(err.message);
       }
@@ -228,16 +226,11 @@ export default function AuthScreen({ onAuthenticated, onOpenVerifier }) {
     setLoading(true);
     setError('');
     try {
-      const res = await apiFetch('/api/auth/resend-otp', {
+      await apiFetch('/api/auth/resend-otp', {
         method: 'POST',
         body: JSON.stringify({ email: verifyEmail }),
       });
-      setSandboxOtp(res.sandboxOtp || '');
-      setVerifyNotice(
-        res.emailSent
-          ? `Fresh 6-digit OTP emailed to ${verifyEmail}.`
-          : `SMTP notice: ${res.emailError || 'Unavailable'}. Use sandbox OTP below to test.`
-      );
+      setVerifyNotice(`Fresh 6-digit OTP emailed to ${verifyEmail}.`);
     } catch (err) {
       setError(err.message);
     } finally {
@@ -319,16 +312,11 @@ export default function AuthScreen({ onAuthenticated, onOpenVerifier }) {
               )}
 
               {verifyNotice && (
-                <div className="p-3 rounded-xl bg-indigo-50 border border-indigo-200 text-indigo-800 text-xs space-y-1">
+                <div className="p-3 rounded-xl bg-indigo-50 border border-indigo-200 text-indigo-800 text-xs">
                   <div className="flex items-start gap-2">
                     <MailCheck className="w-4 h-4 shrink-0 mt-0.5 text-indigo-600" />
                     <span>{verifyNotice}</span>
                   </div>
-                  {sandboxOtp && (
-                    <div className="font-mono font-bold text-indigo-950 bg-white px-2.5 py-1 rounded-lg border border-indigo-200 inline-block">
-                      Sandbox Verification OTP: {sandboxOtp}
-                    </div>
-                  )}
                 </div>
               )}
 
@@ -352,7 +340,7 @@ export default function AuthScreen({ onAuthenticated, onOpenVerifier }) {
                         required
                         maxLength={6}
                         value={otp}
-                        onChange={(e) => setOtp(e.target.value)}
+                        onChange={(e) => setOtp(e.target.value.replace(/\D/g, '').slice(0, 6))}
                         placeholder="Enter 6-digit OTP"
                         className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-center text-lg font-mono tracking-widest"
                       />
@@ -557,13 +545,24 @@ export default function AuthScreen({ onAuthenticated, onOpenVerifier }) {
                       <div className="flex flex-col sm:flex-row gap-2">
                         <input
                           type="email"
+                          name="reg-gmail"
+                          autoComplete="off"
                           required
                           disabled={Boolean(gmailVerificationToken)}
                           value={regEmail}
                           onChange={(e) => {
                             setRegEmail(e.target.value);
+                            setError('');
                             setInlineOtpSent(false);
                             setGmailVerificationToken('');
+                            setInlineOtpCode('');
+                            setInlineOtpNotice('');
+                          }}
+                          onKeyDown={(e) => {
+                            if (e.key === 'Enter' && !gmailVerificationToken) {
+                              e.preventDefault();
+                              handleSendInlineOtp();
+                            }
                           }}
                           placeholder="Enter Gmail address (e.g. you@gmail.com)"
                           className="flex-1 px-3 py-2 rounded-xl border border-slate-300 bg-white text-sm disabled:bg-slate-100"
@@ -599,7 +598,13 @@ export default function AuthScreen({ onAuthenticated, onOpenVerifier }) {
                             type="text"
                             maxLength={6}
                             value={inlineOtpCode}
-                            onChange={(e) => setInlineOtpCode(e.target.value)}
+                            onChange={(e) => setInlineOtpCode(e.target.value.replace(/\D/g, '').slice(0, 6))}
+                            onKeyDown={(e) => {
+                              if (e.key === 'Enter') {
+                                e.preventDefault();
+                                handleCheckInlineOtp();
+                              }
+                            }}
                             placeholder="Enter 6-digit OTP from Gmail"
                             className="flex-1 px-3 py-2 rounded-xl border border-indigo-300 bg-white text-sm font-mono tracking-widest"
                           />
@@ -615,13 +620,8 @@ export default function AuthScreen({ onAuthenticated, onOpenVerifier }) {
                       )}
 
                       {inlineOtpNotice && (
-                        <div className="text-xs text-indigo-800 bg-indigo-50 border border-indigo-200 p-2.5 rounded-lg space-y-1">
+                        <div className="text-xs text-indigo-800 bg-indigo-50 border border-indigo-200 p-2.5 rounded-lg">
                           <div>{inlineOtpNotice}</div>
-                          {inlineSandboxOtp && (
-                            <div className="font-mono font-bold text-indigo-950">
-                              Sandbox OTP: {inlineSandboxOtp}
-                            </div>
-                          )}
                         </div>
                       )}
                     </div>
@@ -642,6 +642,8 @@ export default function AuthScreen({ onAuthenticated, onOpenVerifier }) {
                         <label className="block text-xs font-medium text-slate-600 mb-1">Set Password <span className="text-red-500">*</span></label>
                         <input
                           type="password"
+                          name="reg-password"
+                          autoComplete="new-password"
                           required
                           minLength={6}
                           value={regPassword}
@@ -654,6 +656,8 @@ export default function AuthScreen({ onAuthenticated, onOpenVerifier }) {
                         <label className="block text-xs font-medium text-slate-600 mb-1">Confirm Password <span className="text-red-500">*</span></label>
                         <input
                           type="password"
+                          name="reg-confirm-password"
+                          autoComplete="new-password"
                           required
                           minLength={6}
                           value={regConfirmPassword}

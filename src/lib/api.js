@@ -21,7 +21,10 @@ export async function apiFetch(path, options = {}) {
   const contentType = res.headers.get('content-type') || '';
   const data = contentType.includes('application/json') ? await res.json() : await res.text();
   if (!res.ok) {
-    throw new Error(data?.error || `Request failed (${res.status})`);
+    const err = new Error(data?.error || `Request failed (${res.status})`);
+    err.data = data;
+    err.status = res.status;
+    throw err;
   }
   return data;
 }
