@@ -4,7 +4,10 @@ import path from 'node:path';
 
 function loadOrCreateRuntimeSecret() {
   if (process.env.VERIOFFER_SECRET) return process.env.VERIOFFER_SECRET;
-  const secretPath = path.resolve(process.cwd(), 'data', '.runtime_secret');
+  const dataDir = process.env.VERIOFFER_DATA_DIR
+    ? path.resolve(process.env.VERIOFFER_DATA_DIR)
+    : path.resolve(process.cwd(), 'data');
+  const secretPath = path.join(dataDir, '.runtime_secret');
   try {
     if (fs.existsSync(secretPath)) {
       return fs.readFileSync(secretPath, 'utf8').trim();

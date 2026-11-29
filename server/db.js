@@ -3,7 +3,9 @@ import fs from 'node:fs';
 import { DatabaseSync } from 'node:sqlite';
 import { hashPassword, sha256Text, signOfferPayload } from './crypto.js';
 
-const DATA_DIR = path.resolve(process.cwd(), 'data');
+const DATA_DIR = process.env.VERIOFFER_DATA_DIR
+  ? path.resolve(process.env.VERIOFFER_DATA_DIR)
+  : path.resolve(process.cwd(), 'data');
 const VAULT_DIR = path.join(DATA_DIR, 'vault');
 fs.mkdirSync(VAULT_DIR, { recursive: true });
 
@@ -220,6 +222,7 @@ export function initDatabase() {
     'ALTER TABLE users ADD COLUMN credential_doc_path TEXT;',
     'ALTER TABLE users ADD COLUMN credential_doc_name TEXT;',
     'ALTER TABLE users ADD COLUMN credential_doc_hash TEXT;',
+    'ALTER TABLE email_otps ADD COLUMN attempts INTEGER NOT NULL DEFAULT 0;',
   ];
   for (const stmt of alterCols) {
     try {
@@ -228,6 +231,32 @@ export function initDatabase() {
       // Column already exists
     }
   }
+
+  // Performance indexes for frequent queries & foreign-key lookups
+  db.exec(`
+    CREATE INDEX IF NOT EXISTS idx_users_email_lower ON users(lower(email));
+    CREATE INDEX IF NOT EXISTS idx_users_phone ON users(phone);
+    CREATE INDEX IF NOT EXISTS idx_users_candidate_code ON users(lower(candidate_code));
+    CREATE INDEX IF NOT EXISTS idx_users_org ON users(organization_id);
+
+    CREATE INDEX IF NOT EXISTS idx_offers_code_upper ON offers(upper(offer_code));
+    CREATE INDEX IF NOT EXISTS idx_offers_candidate ON offers(candidate_id, lower(candidate_email));
+    CREATE INDEX IF NOT EXISTS idx_offers_company ON offers(company_id, verification_status);
+    CREATE INDEX IF NOT EXISTS idx_offers_hash ON offers(document_hash);
+    CREATE INDEX IF NOT EXISTS idx_offers_status ON offers(verification_status, offer_status);
+
+    CREATE INDEX IF NOT EXISTS idx_ledger_offer ON audit_ledger(offer_id, offer_code);
+    CREATE INDEX IF NOT EXISTS idx_ledger_actor ON audit_ledger(actor_user_id);
+
+    CREATE INDEX IF NOT EXISTS idx_consent_lookup ON consent_requests(candidate_id, hr_user_id);
+    CREATE INDEX IF NOT EXISTS idx_fraud_reporter ON fraud_reports(reporter_user_id, status);
+    CREATE INDEX IF NOT EXISTS idx_blacklist_entity ON blacklist_entries(entity_type, entity_id, status);
+    CREATE INDEX IF NOT EXISTS idx_notifications_user ON notifications(user_id, is_read);
+    CREATE INDEX IF NOT EXISTS idx_email_otps_lookup ON email_otps(lower(email), verified);
+    CREATE INDEX IF NOT EXISTS idx_recruitments_status ON recruitments(status, company_id);
+    CREATE INDEX IF NOT EXISTS idx_applications_cand ON job_applications(candidate_id);
+    CREATE INDEX IF NOT EXISTS idx_applications_company ON job_applications(company_id);
+  `);
 
   seedIfEmpty();
 }

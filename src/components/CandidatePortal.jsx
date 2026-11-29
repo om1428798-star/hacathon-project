@@ -284,9 +284,9 @@ export default function CandidatePortal({ user, section = 'feed', onChangeSectio
   return (
     <div className="space-y-6">
       {banner && (
-        <div className={`p-3.5 rounded-xl border text-sm flex items-center justify-between ${banner.type === 'error' ? 'bg-rose-50 border-rose-200 text-rose-800' : 'bg-emerald-50 border-emerald-200 text-emerald-800'}`}>
+        <div role={banner.type === 'error' ? 'alert' : 'status'} aria-live="polite" className={`p-3.5 rounded-xl border text-sm flex items-center justify-between ${banner.type === 'error' ? 'bg-rose-50 border-rose-200 text-rose-800' : 'bg-emerald-50 border-emerald-200 text-emerald-800'}`}>
           <span>{banner.text}</span>
-          <button onClick={() => setBanner(null)} className="p-1"><X className="w-4 h-4" /></button>
+          <button type="button" onClick={() => setBanner(null)} aria-label="Dismiss message" className="p-1"><X className="w-4 h-4" aria-hidden="true" /></button>
         </div>
       )}
 
@@ -836,26 +836,27 @@ export default function CandidatePortal({ user, section = 'feed', onChangeSectio
 
       {/* Apply & Upload Resume Modal */}
       {applyModalRec && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 backdrop-blur-sm p-4">
+        <div role="dialog" aria-modal="true" aria-labelledby="apply-modal-title" className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 backdrop-blur-sm p-4">
           <div className="w-full max-w-lg rounded-2xl bg-white shadow-2xl border border-slate-200 overflow-hidden">
             <div className="px-6 py-4 bg-slate-900 text-white flex items-center justify-between">
               <div>
-                <h3 className="font-semibold text-base">Apply &amp; Upload Resume</h3>
+                <h3 id="apply-modal-title" className="font-semibold text-base">Apply &amp; Upload Resume</h3>
                 <p className="text-xs text-slate-300">{applyModalRec.company_name} &mdash; {applyModalRec.title}</p>
               </div>
-              <button onClick={() => setApplyModalRec(null)} className="p-1 text-slate-300 hover:text-white"><X className="w-5 h-5" /></button>
+              <button type="button" onClick={() => setApplyModalRec(null)} aria-label="Close application modal" className="p-1 text-slate-300 hover:text-white"><X className="w-5 h-5" aria-hidden="true" /></button>
             </div>
             <form onSubmit={handleApplySubmit} className="p-6 space-y-4">
               <div>
-                <label className="block text-xs font-medium text-slate-600 mb-1">Upload Resume (PDF / TXT / DOCX)</label>
-                <label className="flex items-center gap-2 px-3.5 py-2.5 rounded-xl border border-dashed border-slate-300 bg-slate-50 hover:bg-slate-100 cursor-pointer text-xs text-slate-700">
-                  <Upload className="w-4 h-4 text-indigo-600 shrink-0" />
+                <label htmlFor="apply-resume-file" className="block text-xs font-medium text-slate-700 mb-1">Upload Resume (PDF / TXT / Image)</label>
+                <label htmlFor="apply-resume-file" className="flex items-center gap-2 px-3.5 py-2.5 rounded-xl border border-dashed border-slate-300 bg-slate-50 hover:bg-slate-100 cursor-pointer text-xs text-slate-700">
+                  <Upload className="w-4 h-4 text-indigo-600 shrink-0" aria-hidden="true" />
                   <span className="truncate">{applyResume ? applyResume.name : 'Choose your resume file...'}</span>
                   <input
+                    id="apply-resume-file"
                     type="file"
-                    accept=".pdf,.txt,.doc,.docx"
+                    accept=".pdf,.txt,.png,.jpg,.jpeg,.webp"
                     onChange={(e) => setApplyResume(e.target.files?.[0] || null)}
-                    className="hidden"
+                    className="sr-only"
                   />
                 </label>
               </div>

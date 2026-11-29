@@ -35,9 +35,11 @@ export function parseOfferFieldsFromText(text) {
   const src = String(text || '');
   const extracted = {};
 
-  // Offer ID pattern
-  const offerIdMatch = src.match(/\b(VO-\d{4}-\d{3,6}|OFFER[-_#:\s]*[A-Z0-9-]{4,16})\b/i);
-  if (offerIdMatch) extracted.offerCode = offerIdMatch[1].replace(/^OFFER[-_#:\s]*/i, '').trim();
+  // Offer ID pattern (prioritize VO-YYYY-XXXX before generic OFFER-prefixed codes with digits)
+  const offerIdMatch =
+    src.match(/\b(VO-\d{4}-\d{3,6})\b/i) ||
+    src.match(/\bOFFER[-_#:]+\s*([A-Z0-9-]{4,16})\b/i);
+  if (offerIdMatch) extracted.offerCode = offerIdMatch[1].trim().toUpperCase();
 
   // Company name
   const compMatch = src.match(/(?:Company|Organization|Employer|From)\s*[:\-]\s*([^\n\r,;]{2,60})/i);

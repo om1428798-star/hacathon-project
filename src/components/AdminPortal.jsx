@@ -106,9 +106,9 @@ export default function AdminPortal({ onInspectAudit }) {
   return (
     <div className="space-y-6">
       {banner && (
-        <div className={`p-3.5 rounded-xl border text-sm flex items-center justify-between ${banner.type === 'error' ? 'bg-rose-50 border-rose-200 text-rose-800' : 'bg-emerald-50 border-emerald-200 text-emerald-800'}`}>
+        <div role={banner.type === 'error' ? 'alert' : 'status'} aria-live="polite" className={`p-3.5 rounded-xl border text-sm flex items-center justify-between ${banner.type === 'error' ? 'bg-rose-50 border-rose-200 text-rose-800' : 'bg-emerald-50 border-emerald-200 text-emerald-800'}`}>
           <span>{banner.text}</span>
-          <button onClick={() => setBanner(null)} className="p-1"><X className="w-4 h-4" /></button>
+          <button type="button" onClick={() => setBanner(null)} aria-label="Dismiss message" className="p-1"><X className="w-4 h-4" aria-hidden="true" /></button>
         </div>
       )}
 
